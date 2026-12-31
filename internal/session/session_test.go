@@ -40,3 +40,26 @@ func TestSortPutsNeedsYouFirstThenNewest(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeJoinsHostedSessions(t *testing.T) {
+	got := Merge([]Session{
+		{ID: "a", Tool: Claude, PID: 1, Host: "h1"},
+		{ID: "old", Tool: Claude, PID: 2, Host: "h2"},
+		{ID: "h3", Tool: Codex, Title: "Update the do…", Dir: "/w", Host: "h3"},
+		{ID: "h4", Tool: Shell, Host: "h4"},
+		{ID: "a", Tool: Claude, PID: 9, State: Working},
+		{ID: "new", Tool: Claude, PID: 2},
+		{ID: "x", Tool: Codex, Title: "Update the docs", Dir: "/w"},
+		{ID: "y", Tool: Codex, Title: "Update the docs", Dir: "/other"},
+		{ID: "z", Tool: Claude, PID: 5},
+	})
+	want := map[string]string{"a": "h1", "new": "h2", "x": "h3", "y": "", "z": "", "h4": "h4"}
+	if len(got) != len(want) {
+		t.Errorf("got %d sessions, want %d", len(got), len(want))
+	}
+	for _, s := range got {
+		if h, ok := want[s.ID]; !ok || h != s.Host {
+			t.Errorf("%s runs in %q, want %q", s.ID, s.Host, h)
+		}
+	}
+}

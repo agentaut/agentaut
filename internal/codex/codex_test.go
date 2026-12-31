@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/agentaut/agentaut/internal/proc"
 	"github.com/agentaut/agentaut/internal/session"
 )
 
@@ -151,23 +152,6 @@ func TestServiceMissingThenRestarted(t *testing.T) {
 	}
 }
 
-func TestIsWindow(t *testing.T) {
-	for _, c := range []struct {
-		args []string
-		want bool
-	}{
-		{[]string{"/opt/bin/codex", "resume", "x"}, true},
-		{[]string{"codex", "app-server", "--listen", "unix://"}, false},
-		{[]string{"codex", "exec", "hi"}, false},
-		{[]string{"node", "/usr/bin/codex"}, false},
-		{[]string{""}, false},
-	} {
-		if got := isWindow(c.args); got != c.want {
-			t.Errorf("isWindow(%q) = %v", c.args, got)
-		}
-	}
-}
-
 func TestClosedWindowsLeaveTheList(t *testing.T) {
 	tui := func(id, dir string, st session.State) entry {
 		return entry{thread{ID: id, Cwd: dir, Originator: "codex-tui"}, session.Session{ID: id, State: st}}
@@ -178,17 +162,17 @@ func TestClosedWindowsLeaveTheList(t *testing.T) {
 		tui("open", "/open", session.Finished), tui("closed", "/a", session.Finished),
 		tui("still asks", "/a", session.NeedsYou), tui("still works", "/a", session.Working), ide,
 	}
-	ids := func(open map[string][]int) (out []string) {
+	ids := func(open map[string][]proc.Process) (out []string) {
 		for _, s := range dropClosed(list, open) {
 			out = append(out, s.ID)
 		}
 		return out
 	}
-	if got := ids(map[string][]int{"/open": {1}}); !slices.Equal(got, []string{"open", "still asks", "still works", "ide"}) {
+	if got := ids(map[string][]proc.Process{"/open": {{PID: 1}}}); !slices.Equal(got, []string{"open", "still asks", "still works", "ide"}) {
 		t.Errorf("got %q", got)
 	}
 	// A window in an unknown folder may show any of them, so all stay.
-	if got := ids(map[string][]int{"/open": {1}, "/elsewhere": {2}}); len(got) != len(list) {
+	if got := ids(map[string][]proc.Process{"/open": {{PID: 1}}, "/elsewhere": {{PID: 2}}}); len(got) != len(list) {
 		t.Errorf("got %q", got)
 	}
 }

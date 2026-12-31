@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,12 @@ func (m *model) View() tea.View {
 	if n := m.count(session.NeedsYou); n > 0 {
 		v.WindowTitle = "agentaut · " + counted(session.NeedsYou, n)
 	}
+	if m.typing && m.term != nil && !m.help {
+		if x, y, visible := m.term.Cursor(); visible {
+			v.Cursor = tea.NewCursor(m.termAt.x+x, m.termAt.y+y)
+			v.Cursor.Blink = false
+		}
+	}
 	return v
 }
 
@@ -46,7 +53,8 @@ func counted(st session.State, n int) string {
 	return fmt.Sprintf("%d %s", n, st)
 }
 
-// layout splits the body. In a narrow window the details go below the list.
+// layout splits the body. In a narrow window the session goes below the list,
+// and takes the whole body while the user types in it.
 type layout struct {
 	listW, listH, detailW, detailH int
 	wide                           bool
@@ -54,14 +62,29 @@ type layout struct {
 
 func (m *model) layout() layout {
 	w, h := m.width-2, m.height-bodyChrome
-	if m.width >= wideFrom {
-		left := min(w/2, 76)
+	switch {
+	case m.width >= wideFrom:
+		left := min(max(w*3/10, 34), 48)
 		return layout{left, h, w - left - 1, h, true}
-	}
-	if h >= 18 {
-		return layout{w, h - h/2 - 1, w, h / 2, false}
+	case m.typing:
+		return layout{detailW: w, detailH: h}
+	case h >= 18:
+		top := h*2/5 - 1
+		return layout{w, top, w, h - top - 1, false}
 	}
 	return layout{listW: w, listH: h}
+}
+
+// termRect is where the screen of a session goes: below its title.
+func (m *model) termRect() rect {
+	l := m.layout()
+	switch {
+	case l.wide:
+		return rect{1 + l.listW + 1, bodyTop + 1, l.detailW, l.detailH - 1}
+	case l.detailH > 0 && l.listH > 0:
+		return rect{1, bodyTop + l.listH + 2, l.detailW, l.detailH - 1}
+	}
+	return rect{1, bodyTop + 1, m.width - 2, m.height - bodyChrome - 1}
 }
 
 func (m *model) render() string {
@@ -81,6 +104,10 @@ func (m *model) render() string {
 	}
 	side := line.Render("│")
 	l := m.layout()
+	middle := side
+	if m.typing {
+		middle = fg(t.pink).Render("│")
+	}
 	split := -1
 	if l.wide && len(m.shown) > 0 {
 		split = l.listW
@@ -95,14 +122,16 @@ func (m *model) render() string {
 	case l.wide:
 		list, detail := m.list(l), m.detail(l.detailW, l.detailH)
 		for i := range l.listH {
-			out = append(out, side+list[i]+side+detail[i]+side)
+			out = append(out, side+list[i]+middle+detail[i]+side)
 		}
 	default:
 		for _, s := range m.list(l) {
 			out = append(out, side+s+side)
 		}
 		if l.detailH > 0 {
-			out = append(out, rule("├", "", "┤", -1))
+			if l.listH > 0 {
+				out = append(out, rule("├", "", "┤", -1))
+			}
 			for _, s := range m.detail(l.detailW, l.detailH) {
 				out = append(out, side+s+side)
 			}
@@ -110,12 +139,24 @@ func (m *model) render() string {
 	}
 	out = append(out, rule("├", "┴", "┤", split), side+fit(m.footer(w), w)+side, rule("╰", "", "╯", -1))
 	screen := strings.Join(out, "\n")
-	if m.help {
-		box := m.helpBox()
+	box := ""
+	switch {
+	case m.help:
+		box = m.helpBox()
+	case m.start != nil:
+		box = m.startBox()
+	}
+	if box != "" {
+		box = lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(box)
 		screen = lipgloss.NewCompositor(
 			lipgloss.NewLayer(screen),
 			lipgloss.NewLayer(box).X((m.width-lipgloss.Width(box))/2).Y(max(0, (m.height-lipgloss.Height(box))/2)).Z(1),
 		).Render()
+		lines := strings.Split(screen, "\n") // spaces at the end were dropped
+		for i, l := range lines {
+			lines[i] = fit(l, m.width)
+		}
+		screen = strings.Join(lines, "\n")
 	}
 	return screen
 }
@@ -189,7 +230,7 @@ func (m *model) sessionRows(s session.Session, w int) (string, string) {
 	if c := t.state(s.State); c != nil {
 		color = base.Foreground(c)
 	}
-	tool := base.Foreground(t.tool(s.Tool)).Render(fmt.Sprintf("  %-6s", s.Tool))
+	tool := base.Foreground(t.tool(s.Tool)).Render(fmt.Sprintf("  %-8s", s.Tool))
 	right := tool + dim.Render(fmt.Sprintf(" %4s ", age(m.now().Sub(s.Since))))
 	name := fit(s.Title, w-4-lipgloss.Width(right))
 	first := base.Foreground(t.pink).Render(bar) + base.Render(" ") + color.Render(icon(s.State, m.frame)) + base.Render(" ") + title.Render(name) + right
@@ -245,6 +286,9 @@ func (m *model) detail(w, h int) []string {
 	const pad = 2
 	inner := w - 2*pad
 	s, ok := m.current()
+	if ok && s.Host != "" && m.term != nil {
+		return m.live(s, w, h)
+	}
 	var out []string
 	if h >= 20 {
 		out = append(out, "")
@@ -280,16 +324,41 @@ func (m *model) detail(w, h int) []string {
 		}
 	}
 	if ok && h > 4 {
-		hint := "opens this session"
-		if s.State == session.NeedsYou {
-			hint = "opens this session so you can answer"
+		lines[h-2], lines[h-1] = "", dim.Render("Open in another window")
+		if s.JobID != "" || s.Tool != session.Claude {
+			lines[h-1] = fg(t.pink).Render("Enter") + dim.Render(" opens it here")
+		} else if m.host != nil && s.State != session.Working && s.State != session.NeedsYou {
+			lines[h-1] += dim.Render(". ") + fg(t.pink).Render("Enter") + dim.Render(" moves it here")
 		}
-		lines[h-2], lines[h-1] = "", fg(t.pink).Render("Enter")+" "+dim.Render(hint)
 	}
 	for i := range lines {
 		lines[i] = strings.Repeat(" ", pad) + fit(lines[i], w-pad)
 	}
 	return lines
+}
+
+// live draws the session's own screen under its title.
+func (m *model) live(s session.Session, w, h int) []string {
+	t := m.theme
+	right := fg(t.dim).Render("enter to type ")
+	name := lipgloss.NewStyle().Bold(true)
+	if s.Ended {
+		right = fg(t.dim).Render("ended, press x to remove ")
+	}
+	if m.typing {
+		right = fg(t.dim).Render(leaveKey + " for the list ")
+		name = name.Foreground(t.pink)
+	}
+	about := fg(t.tool(s.Tool)).Render(string(s.Tool)) + fg(t.dim).Render(" · "+session.ShortDir(s.Dir))
+	left := " " + name.Render(s.Title) + "  " + about
+	lines := []string{fit(left, w-lipgloss.Width(right)-1) + " " + right}
+	for _, l := range strings.Split(m.term.Screen(), "\n") {
+		lines = append(lines, fit(l, w)+ansi.ResetStyle)
+	}
+	for len(lines) < h {
+		lines = append(lines, strings.Repeat(" ", w))
+	}
+	return lines[:h]
 }
 
 func (m *model) askCard(a session.Ask, w int) []string {
@@ -311,6 +380,9 @@ func (m *model) footer(w int) string {
 	if m.search.Focused() {
 		return "  " + m.search.View()
 	}
+	if q := m.asking; q != nil {
+		return "  " + fg(t.amber).Render(q.text) + "  " + keys(t, [][2]string{{"y", q.yes}, {"esc", "no"}})
+	}
 	if m.note.text != "" {
 		c := t.green
 		if m.note.bad {
@@ -323,40 +395,52 @@ func (m *model) footer(w int) string {
 			return "  " + fg(t.red).Render(session.Line(err.Error()))
 		}
 	}
-	keys := [][2]string{{"↑↓", "move"}, {"enter", "open"}, {"tab", "next that needs you"}, {"/", "search"}, {"?", "help"}, {"q", "quit"}}
-	if q := m.search.Value(); q != "" {
-		keys = [][2]string{{"esc", "clear search: " + q}, {"↑↓", "move"}, {"enter", "open"}}
+	pairs := [][2]string{{"n", "new session"}, {"r", "earlier ones"}, {"↑↓", "move"}, {"enter", "type here"}, {"tab", "next that needs you"}, {"x", "end"}, {"/", "search"}, {"?", "help"}, {"q", "close"}}
+	switch {
+	case m.typing:
+		pairs = [][2]string{{leaveKey, "back to the list"}}
+	case len(m.shown) == 0 && m.search.Value() == "":
+		pairs = [][2]string{{"n", "new session"}, {"r", "earlier ones"}, {"?", "help"}, {"q", "close"}}
+	case m.search.Value() != "":
+		pairs = [][2]string{{"esc", "clear search: " + m.search.Value()}, {"↑↓", "move"}, {"enter", "type here"}}
 	}
-	out := " "
-	for _, k := range keys {
-		next := " " + fg(t.pink).Bold(true).Render(k[0]) + " " + fg(t.dim).Render(k[1]) + "  "
-		if lipgloss.Width(out)+lipgloss.Width(next) > w {
-			break
-		}
-		out += next
+	for len(pairs) > 1 && lipgloss.Width(keys(t, pairs)) > w-4 {
+		pairs = pairs[:len(pairs)-1]
 	}
-	return out
+	return "  " + keys(t, pairs)
 }
 
+func keys(t theme, pairs [][2]string) string {
+	var out []string
+	for _, k := range pairs {
+		out = append(out, fg(t.pink).Bold(true).Render(k[0])+" "+fg(t.dim).Render(k[1]))
+	}
+	return strings.Join(out, "   ")
+}
+
+// empty fills the body when there is nothing to list. On the first start it
+// shows which agents were found.
 func (m *model) empty(w, h int) string {
 	t := m.theme
-	title, text := "No agents running", "Start claude or codex in any terminal and it appears here."
-	loading := false
-	for _, ok := range m.loaded {
-		loading = loading || !ok
-	}
+	bold := lipgloss.NewStyle().Bold(true)
+	place := func(s string) string { return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, s) }
 	switch {
 	case len(m.all) > 0:
-		title, text = "Nothing matches your search", "Press esc to clear it."
-	case loading:
-		title, text = "Looking for sessions…", ""
+		return place(bold.Render("Nothing matches your search"))
+	case slices.Contains(m.loaded, false):
+		return place(fg(t.dim).Render("Looking for sessions…"))
 	}
-	center := lipgloss.NewStyle().Width(min(w, 60)).Align(lipgloss.Center)
-	block := center.Bold(true).Render(title) + "\n" + center.Foreground(t.dim).Render(text)
-	if h >= lipgloss.Height(block)+18 && len(m.all) == 0 {
+	wide := min(w-4, 60)
+	title := "Found on this computer"
+	if len(m.agents) < 2 {
+		title = "No coding agent found"
+	}
+	block := bold.Render(title) + "\n\n" + strings.Join(m.agentRows(wide, -1), "\n") + "\n\n" +
+		fg(t.dim).Render("Press ") + fg(t.pink).Bold(true).Render("n") + fg(t.dim).Render(" to start one here. It keeps working when you close Agentaut.")
+	if h >= lipgloss.Height(block)+18 {
 		block = lipgloss.JoinVertical(lipgloss.Center, helmetArt(), "", block)
 	}
-	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, block)
+	return place(block)
 }
 
 func (m *model) helpBox() string {
@@ -364,15 +448,17 @@ func (m *model) helpBox() string {
 	var b strings.Builder
 	b.WriteString(lipgloss.NewStyle().Bold(true).Render("Keys") + "\n\n")
 	for _, k := range [][2]string{
+		{"n", "start a session"},
+		{"r", "continue an earlier one"},
 		{"↑ ↓", "move through the list"},
-		{"enter", "open the selected session"},
+		{"enter", "type in the session, or bring it here"},
+		{leaveKey, "come back to the list"},
 		{"tab", "next session that needs you"},
+		{"x", "end the selected session"},
 		{"/", "search"},
-		{"g G", "first, last"},
-		{"esc", "clear the search"},
-		{"q", "quit"},
+		{"q", "close, sessions keep working"},
 	} {
-		b.WriteString(fg(t.pink).Bold(true).Render(fmt.Sprintf("%-7s", k[0])) + k[1] + "\n")
+		b.WriteString(fg(t.pink).Bold(true).Render(fmt.Sprintf("%-8s", k[0])) + k[1] + "\n")
 	}
 	b.WriteString("\n" + fg(t.dim).Render("Press any key to close"))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.pink).Padding(0, 2).Render(b.String())

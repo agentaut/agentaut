@@ -25,9 +25,12 @@ type cached struct {
 	t    transcript
 }
 
-// listEvery is how old the list of sessions may get when nothing seems to have
-// changed.
-const listEvery = 5 * time.Second
+// The list of sessions is read again after listEvery, or after changedEvery
+// when something seems to have changed. Busy sessions change all the time.
+const (
+	listEvery    = 5 * time.Second
+	changedEvery = 1900 * time.Millisecond // just under two refreshes
+)
 
 // Source lists Claude Code sessions. It is not safe for concurrent use.
 type Source struct {
@@ -78,9 +81,18 @@ func (s *Source) List(ctx context.Context) ([]session.Session, error) {
 // is costly, so the last answer is reused while its state files are unchanged.
 func (s *Source) running(ctx context.Context) ([]agent, error) {
 	print := fingerprint()
-	if print == s.print && time.Since(s.listed) < listEvery {
+	if age := time.Since(s.listed); age < changedEvery || print == s.print && age < listEvery {
 		return s.agents, nil
 	}
+	agents, err := ask(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.agents, s.listed, s.print = agents, time.Now(), print
+	return agents, nil
+}
+
+func ask(ctx context.Context) ([]agent, error) {
 	out, err := exec.CommandContext(ctx, "claude", "agents", "--json", "--all").Output()
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, nil
@@ -92,7 +104,6 @@ func (s *Source) running(ctx context.Context) ([]agent, error) {
 	if err := json.Unmarshal(out, &agents); err != nil {
 		return nil, fmt.Errorf("claude agents gave unexpected output: %w", err)
 	}
-	s.agents, s.listed, s.print = agents, time.Now(), print
 	return agents, nil
 }
 

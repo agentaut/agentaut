@@ -3,18 +3,20 @@ package ui
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"os/exec"
+	"image/color"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 
+	"github.com/agentaut/agentaut/internal/agent"
+	"github.com/agentaut/agentaut/internal/claude"
+	"github.com/agentaut/agentaut/internal/host"
 	"github.com/agentaut/agentaut/internal/session"
-	"github.com/agentaut/agentaut/internal/window"
 )
 
 const (
@@ -22,6 +24,7 @@ const (
 	frameEvery   = 100 * time.Millisecond
 	noteFor      = 6 * time.Second
 	listTimeout  = 10 * time.Second
+	typedOn      = time.Second // a pause this long ends the typing for a session
 )
 
 // Source is one place sessions come from.
@@ -29,9 +32,21 @@ type Source interface {
 	List(context.Context) ([]session.Session, error)
 }
 
-// Run shows the screen until the user quits.
-func Run(sources []Source) error {
-	_, err := tea.NewProgram(newModel(sources)).Run()
+// Run shows the screen until the user quits. Sessions run in srv, which may be
+// nil when there is no way to run any.
+func Run(sources []Source, srv *host.Server, agents []agent.Agent) error {
+	if srv != nil {
+		sources = append([]Source{host.NewSource(srv)}, sources...)
+	}
+	m := newModel(sources)
+	m.host = srv
+	for _, a := range agents {
+		m.agents = append(m.agents, choice{Agent: a, checking: true})
+	}
+	_, err := tea.NewProgram(m).Run()
+	if m.term != nil {
+		m.term.Close()
+	}
 	return err
 }
 
@@ -41,6 +56,8 @@ type (
 		source int
 		list   []session.Session
 		err    error
+		extra  bool  // read between two refreshes
+		number int64 // reads that began later have a higher one
 	}
 	frameMsg struct{}
 	noteMsg  struct {
@@ -55,6 +72,8 @@ type model struct {
 	lists   [][]session.Session // last good answer of each source
 	errs    []error
 	loaded  []bool
+	reads   atomic.Int64
+	newest  []int64 // number of the read behind each list
 
 	all      []session.Session // every session, sorted
 	shown    []session.Session // the ones that match the search
@@ -68,18 +87,31 @@ type model struct {
 	help          bool
 	note          noteMsg
 	noteID        int
-	now           func() time.Time
+
+	host   *host.Server
+	agents []choice
+	start  *starter   // the box that starts a session, when open
+	term   *host.Term // the screen of the selected session, when it runs here
+	termAt rect
+	typing bool      // keys go to the session
+	lost   time.Time // when a session ended under the user's fingers
+	asking *question
+	wanted string // session that just started, to show as soon as it is listed
+
+	foreground, background color.Color // of the terminal Agentaut runs in
+	now                    func() time.Time
 }
 
 func newModel(sources []Source) *model {
 	in := textinput.New()
 	in.Prompt = "/ "
-	in.Placeholder = "name, folder, claude, codex…"
+	in.Placeholder = "name, folder, agent…"
 	return &model{
 		sources: sources,
 		lists:   make([][]session.Session, len(sources)),
 		errs:    make([]error, len(sources)),
 		loaded:  make([]bool, len(sources)),
+		newest:  make([]int64, len(sources)),
 		theme:   newTheme(true),
 		search:  in,
 		now:     time.Now,
@@ -87,9 +119,12 @@ func newModel(sources []Source) *model {
 }
 
 func (m *model) Init() tea.Cmd {
-	cmds := []tea.Cmd{tea.RequestBackgroundColor}
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, tea.RequestForegroundColor}
 	for i := range m.sources {
 		cmds = append(cmds, m.read(i))
+	}
+	for i := range m.agents {
+		cmds = append(cmds, m.check(i))
 	}
 	return tea.Batch(cmds...)
 }
@@ -99,57 +134,77 @@ func (m *model) read(i int) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 		defer cancel()
+		number := m.reads.Add(1)
 		list, err := src.List(ctx)
-		return listMsg{i, list, err}
+		return listMsg{source: i, list: list, err: err, number: number}
 	}
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	cmd := m.update(msg)
+	return m, tea.Batch(cmd, m.showTerm())
+}
+
+func (m *model) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.search.SetWidth(max(10, msg.Width-8))
 	case tea.BackgroundColorMsg:
-		m.theme = newTheme(msg.IsDark())
+		m.theme, m.background = newTheme(msg.IsDark()), msg.Color
+	case tea.ForegroundColorMsg:
+		m.foreground = msg.Color
 	case refreshMsg:
-		return m, m.read(int(msg))
+		return m.read(int(msg))
 	case listMsg:
-		m.loaded[msg.source], m.errs[msg.source] = true, msg.err
-		if msg.err == nil {
-			m.lists[msg.source] = msg.list
+		if msg.number >= m.newest[msg.source] { // two reads can overlap
+			m.newest[msg.source] = msg.number
+			m.loaded[msg.source], m.errs[msg.source] = true, msg.err
+			if msg.err == nil {
+				m.lists[msg.source] = msg.list
+			}
+			m.arrange()
 		}
-		m.arrange()
+		if msg.extra {
+			return m.animate()
+		}
 		again := tea.Tick(refreshEvery, func(time.Time) tea.Msg { return refreshMsg(msg.source) })
-		return m, tea.Batch(again, m.animate())
+		return tea.Batch(again, m.animate())
 	case frameMsg:
 		m.frame++
 		m.animating = false
-		return m, m.animate()
+		return m.animate()
 	case noteMsg:
 		m.note = msg
 		m.noteID++
 		id := m.noteID
-		return m, tea.Tick(noteFor, func(time.Time) tea.Msg { return clearNoteMsg(id) })
+		return tea.Tick(noteFor, func(time.Time) tea.Msg { return clearNoteMsg(id) })
 	case clearNoteMsg:
 		if int(msg) == m.noteID {
 			m.note = noteMsg{}
 		}
+	case termMsg:
+		return m.termChanged(msg)
+	case startedMsg:
+		return m.started(msg)
+	case checkedMsg:
+		m.agents[msg.agent].status, m.agents[msg.agent].checking = msg.status, false
 	case tea.KeyPressMsg:
-		return m, m.key(msg)
-	case tea.MouseWheelMsg:
-		if msg.Button == tea.MouseWheelUp {
-			m.move(-1)
-		} else if msg.Button == tea.MouseWheelDown {
-			m.move(1)
-		}
-	case tea.MouseClickMsg:
-		return m, m.click(msg)
+		return m.key(msg)
+	case tea.PasteMsg:
+		return m.paste(msg)
+	case tea.MouseMsg:
+		return m.mouse(msg)
 	default:
 		var cmd tea.Cmd
-		m.search, cmd = m.search.Update(msg)
-		return m, cmd
+		if m.start != nil {
+			m.start.dir, cmd = m.start.dir.Update(msg)
+		} else {
+			m.search, cmd = m.search.Update(msg)
+		}
+		return cmd
 	}
-	return m, nil
+	return nil
 }
 
 // animate keeps the spinner turning only while something is working.
@@ -164,8 +219,30 @@ func (m *model) animate() tea.Cmd {
 
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	k := msg.String()
+	if m.typing && m.term != nil {
+		if k == leaveKey {
+			m.typing = false
+			return nil
+		}
+		m.term.Key(uv.Key(msg))
+		return nil
+	}
+	if now := m.now(); now.Sub(m.lost) < typedOn {
+		m.lost = now // still the text meant for the session, not commands
+		return nil
+	}
 	if k == "ctrl+c" {
 		return tea.Quit
+	}
+	if m.start != nil {
+		return m.startKey(msg)
+	}
+	if q := m.asking; q != nil {
+		m.asking = nil
+		if k == "y" {
+			return q.do
+		}
+		return nil
 	}
 	if m.help {
 		m.help = false
@@ -208,8 +285,20 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.nextAsk(1)
 	case "shift+tab":
 		m.nextAsk(-1)
-	case "enter":
+	case "enter", "right", leaveKey:
 		return m.open()
+	case "n":
+		return m.newSession(false)
+	case "r":
+		return m.newSession(true)
+	case "x":
+		s, _ := m.current()
+		if s.Ended {
+			return m.stop(s.Host)
+		}
+		if s.Host != "" {
+			m.asking = &question{"End this session and the program in it?", "end it", m.stop(s.Host)}
+		}
 	case "/":
 		return m.search.Focus()
 	case "esc":
@@ -221,29 +310,10 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (m *model) click(msg tea.MouseClickMsg) tea.Cmd {
-	if m.help {
-		m.help = false
-		return nil
-	}
-	if msg.Button != tea.MouseLeft {
-		return nil
-	}
-	i := m.sessionAt(msg.X, msg.Y)
-	if i < 0 {
-		return nil
-	}
-	if key := m.shown[i].Key(); key != m.selected {
-		m.selected = key
-		return nil
-	}
-	return m.open() // a click on the selected session opens it
-}
-
 // arrange rebuilds the visible list after new data or a new search.
 func (m *model) arrange() {
 	before := m.index()
-	m.all = slices.Concat(m.lists...)
+	m.all = session.Merge(slices.Concat(m.lists...))
 	session.Sort(m.all)
 	words := strings.Fields(strings.ToLower(m.search.Value()))
 	m.shown = nil
@@ -252,6 +322,9 @@ func (m *model) arrange() {
 		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
 			m.shown = append(m.shown, s)
 		}
+	}
+	if m.wanted != "" && slices.ContainsFunc(m.shown, func(s session.Session) bool { return s.Host == m.wanted }) {
+		m.selected = "host:" + m.wanted
 	}
 	if len(m.shown) > 0 && m.index() < 0 { // the selected session is gone
 		m.selected = m.shown[min(max(before, 0), len(m.shown)-1)].Key()
@@ -288,29 +361,53 @@ func (m *model) nextAsk(step int) {
 	}
 }
 
-// open shows the window that runs the session. A background session has no
-// window, so it opens here instead.
+// open moves the keyboard into the session.
 func (m *model) open() tea.Cmd {
 	s, ok := m.current()
-	if !ok {
+	switch {
+	case !ok:
 		return nil
+	case m.host == nil:
+		return m.cannotRun()
+	case s.Host != "":
+		m.typeHere()
+		return nil
+	case s.JobID != "":
+		return m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"claude", "attach", s.JobID}})
+	case s.Tool == session.Codex: // its windows share one service, so both show the same session
+		return m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"codex", "resume", s.ID}})
+	case s.Tool == session.OpenCode: // the same
+		return m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"opencode", "--session", s.ID}})
+	case s.LastPrompt == "":
+		return note("Nothing was said in that session yet. Press n to start one here.", true)
+	case s.State == session.Working || s.State == session.NeedsYou:
+		return note(claude.ErrBusy.Error(), true)
 	}
-	if s.JobID != "" {
-		return tea.ExecProcess(exec.Command("claude", "attach", s.JobID), func(err error) tea.Msg {
-			if err != nil {
-				return noteMsg{"Could not open the session: " + err.Error(), true}
-			}
-			return noteMsg{}
-		})
+	m.asking = &question{"Move it here? It closes in the other window. Unsent text and commands still running there are lost.", "move it", m.bring(s)}
+	return nil
+}
+
+// typeHere gives the keyboard to the selected session. It also ends the search:
+// a session that no longer matches would leave the list, and the rest of the
+// text would be taken as commands.
+func (m *model) typeHere() {
+	if s, _ := m.current(); m.term == nil || s.Ended {
+		return
 	}
-	return func() tea.Msg {
-		err := window.Focus(context.Background(), s)
-		switch {
-		case err == nil:
-			return noteMsg{fmt.Sprintf("Opened %s", s.Title), false}
-		case errors.Is(err, window.ErrNotFound) && s.Tool == session.Codex:
-			return noteMsg{"No open window. Continue it with: codex resume " + s.ID, true}
-		}
-		return noteMsg{session.Line(err.Error()), true}
+	m.typing = true
+	m.search.SetValue("")
+	m.arrange()
+}
+
+// stopTyping takes the keyboard back when the user did not ask for it.
+func (m *model) stopTyping() {
+	if m.typing {
+		m.typing, m.lost = false, m.now()
 	}
+}
+
+// question is asked in the footer. Only "y" does it.
+type question struct {
+	text, yes string
+	do        tea.Cmd
 }

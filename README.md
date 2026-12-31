@@ -12,24 +12,22 @@
   <img src="https://img.shields.io/badge/platform-Linux%20first-141414?style=flat-square" alt="Platform: Linux first">
 </p>
 
-Agentaut shows all your Claude Code and Codex sessions in one terminal screen and tells you which one needs you.
+Run all your coding agents in one terminal. See which one needs you, and answer it right there.
 
 [Install](#install) · [Use](#use) · [How it works](#how-it-works) · [Roadmap](#roadmap)
 
-![Agentaut showing six sessions grouped by needs you, working, finished and failed, with details of the selected one](docs/assets/screenshot.png)
+![Agentaut with a list of sessions on the left and a live agent session on the right](docs/assets/screenshot.png)
 
-<sub>Real screen with example sessions. Run `agentaut --demo` to see it yourself.</sub>
+When you run several coding agents, each one lives in its own terminal. One stops to ask a question, and you find out twenty minutes later. Agentaut keeps them all in one screen: the list on the left, the selected agent's real terminal on the right. You type, approve and code there.
 
-When you run several coding agents, each one lives in its own terminal. One stops to ask a question, and you find out twenty minutes later. Claude Code and Codex can each list their own sessions, but neither shows the other's.
-
-- **One list** for Claude Code and Codex, updated every second
-- **The question itself**, with its options, or the exact command Claude wants to run
-- **One key to the right window** on Hyprland, also inside tmux
-- **No setup:** no hooks, no accounts, no changes to your Claude or Codex settings
+- **It finds your agents.** Claude Code, Codex, OpenCode, Antigravity and Gemini CLI are picked up if they are installed. A plain terminal works too.
+- **Nothing stops when you close it.** Your agents keep working and are there when you open Agentaut again.
+- **It brings in what is already open.** Claude Code, Codex and OpenCode sessions from other windows are in the list. Press `Enter` to continue one here.
+- **No setup.** No hooks, no accounts and no changes to your agents' settings.
 
 ## Install
 
-You need Linux and [Go](https://go.dev/dl/) 1.27 or newer.
+You need Linux, [tmux](https://github.com/tmux/tmux/wiki/Installing) 3.5 or newer and [Go](https://go.dev/dl/) 1.27 or newer.
 
 ```bash
 go install github.com/agentaut/agentaut@latest
@@ -43,43 +41,59 @@ Go puts the program in `~/go/bin`. If your shell cannot find `agentaut`, add tha
 agentaut
 ```
 
+Press `n`, choose an agent and a folder, and start typing.
+
 | Key | What it does |
 |---|---|
+| `n` | Start a session |
+| `r` | Continue an earlier session |
 | `↑` `↓` | Move through the list |
-| `Enter` | Open the window of the selected session |
+| `Enter` | Type in the selected session, or bring it here from another window |
+| `Ctrl+]` | Go back to the list |
 | `Tab` | Go to the next session that needs you |
-| `/` | Search by name, folder, tool or state |
+| `x` | End the selected session |
+| `/` | Search by name, folder, agent or state |
 | `?` | Show all keys |
-| `q` | Quit |
+| `q` | Close Agentaut. The sessions keep working |
 
-The mouse works too: click to select, click again to open.
+While you type in a session, every key except `Ctrl+]` goes to the agent. The mouse works too: click a session to select it, click the agent to type, scroll to read back.
 
 `agentaut --json` prints the sessions once, for scripts and status bars. The output includes your prompts and the agents' messages, so treat it as private.
 
+## Sessions from other windows
+
+| Agent | What `Enter` does |
+|---|---|
+| Claude Code, idle | Asks you first, then closes it in the other window and continues it here. Unsent text and commands still running there are lost |
+| Claude Code, busy | Nothing. Let it finish, or type `/bg` in its window and then press `Enter` here |
+| Claude Code, in the background | Opens it here |
+| Codex, OpenCode | Opens the same live session here. Both windows show it |
+| Antigravity, Gemini CLI | Not listed. Close it there and use `r` here |
+
 ## How it works
 
-Claude Code sessions come from `claude agents --json` and the session's own transcript. Codex sessions come from the background service that Codex windows share. Agentaut only reads: it never answers a prompt, starts a session or opens a login file. The [design note](docs/design/0001-terminal-screen.md) has the details.
+Sessions run in a private tmux server, separate from your own tmux and its settings. Agentaut draws the selected one inside its screen. The state of a session comes from `claude agents --json` and the transcript for Claude Code, from the local services that Codex and OpenCode windows share, and from the window title for the others. The [design notes](docs/design) have the details.
 
 **Known limits**
 
-- Jumping to a window needs Hyprland for now. The list works in any terminal.
+- For Antigravity, the list shows working or ready, but not yet that it needs you.
+- OpenCode needs version 2. Its state can be up to five seconds old.
 - A Codex window started with `--no-daemon` is not listed.
-- For a Codex approval, open the window to read the exact command.
+- Google ended Gemini CLI for personal accounts in June 2026. It still works with a paid API key.
 
 ## Roadmap
 
-1. Terminal screen (ready)
+1. All agents in one terminal (ready)
 2. Waybar counter and desktop notifications
-3. Approve, answer, prompt, start and stop from the list
-4. Android phone
-5. Automations: timers, GitHub Actions, Zapier
-6. Cloud sessions
-7. Voice calls through a Bluetooth watch
+3. Android phone
+4. Automations: timers, GitHub Actions, Zapier
+5. Cloud sessions
+6. Voice calls through a Bluetooth watch
 
 ## Principles
 
 - **Local first.** It runs on your own machine.
-- **Your logins stay yours.** Agentaut uses the official command line tools and never reads your login tokens.
+- **Your logins stay yours.** Agentaut runs the official programs as they are and never reads your login tokens.
 - **Nothing is approved for you.** If you do not answer, the agent's own prompt stays open.
 
 ## Contributing
@@ -90,4 +104,4 @@ Read the [contributing guide](https://github.com/agentaut/.github/blob/main/CONT
 
 [MIT](LICENSE)
 
-<sub>Independent project, not affiliated with or endorsed by Anthropic or OpenAI. Claude and Codex are names of their respective owners.</sub>
+<sub>Independent project, not affiliated with or endorsed by Anthropic, OpenAI, Google or OpenCode. Product names belong to their owners.</sub>

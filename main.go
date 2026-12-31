@@ -1,4 +1,4 @@
-// Agentaut shows all your Claude Code and Codex sessions in one terminal screen.
+// Agentaut runs your coding agents in one terminal screen.
 package main
 
 import (
@@ -10,8 +10,11 @@ import (
 	"os"
 	"time"
 
+	"github.com/agentaut/agentaut/internal/agent"
 	"github.com/agentaut/agentaut/internal/claude"
 	"github.com/agentaut/agentaut/internal/codex"
+	"github.com/agentaut/agentaut/internal/host"
+	"github.com/agentaut/agentaut/internal/opencode"
 	"github.com/agentaut/agentaut/internal/session"
 	"github.com/agentaut/agentaut/internal/ui"
 )
@@ -24,7 +27,7 @@ func main() {
 	demo := flag.Bool("demo", false, "show the screen with example sessions")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
-		fmt.Fprint(flag.CommandLine.Output(), "Agentaut shows all your Claude Code and Codex sessions in one screen.\n\nUsage: agentaut [options]\n\n")
+		fmt.Fprint(flag.CommandLine.Output(), "Agentaut runs your coding agents in one screen.\n\nUsage: agentaut [options]\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -33,7 +36,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	sources := []ui.Source{claude.New(), codex.New(version)}
+	sources := []ui.Source{claude.New(), codex.New(version), opencode.New()}
 	if *demo {
 		sources = []ui.Source{ui.Demo{}}
 	}
@@ -44,7 +47,15 @@ func main() {
 	case *asJSON:
 		err = printJSON(sources)
 	default:
-		err = ui.Run(sources)
+		var srv *host.Server
+		var agents []agent.Agent
+		if !*demo {
+			agents = agent.Installed()
+			if srv, err = host.New(); err != nil && !errors.Is(err, host.ErrNoTmux) {
+				break
+			}
+		}
+		err = ui.Run(sources, srv, agents)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "agentaut:", err)
