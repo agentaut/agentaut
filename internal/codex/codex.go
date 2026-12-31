@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/agentaut/agentaut/internal/proc"
 	"github.com/agentaut/agentaut/internal/session"
 )
 
@@ -169,7 +170,7 @@ func (s *Source) list(ctx context.Context) ([]session.Session, error) {
 			delete(s.turns, id)
 		}
 	}
-	return dropClosed(list, OpenWindows()), nil
+	return dropClosed(list, proc.Windows("codex", "app-server", "exec", "mcp-server")), nil
 }
 
 type entry struct {
@@ -180,7 +181,7 @@ type entry struct {
 // dropClosed removes sessions that ended with their terminal window. The
 // service keeps those loaded for a while. A session that still works or waits
 // stays listed, since it is not over.
-func dropClosed(list []entry, open map[string][]int) []session.Session {
+func dropClosed(list []entry, open map[string][]proc.Process) []session.Session {
 	known := map[string]bool{}
 	for _, e := range list {
 		known[e.thread.Cwd] = true

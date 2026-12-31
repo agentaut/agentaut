@@ -46,15 +46,16 @@ func (m *model) showTerm() tea.Cmd {
 		return nil
 	}
 	if s.Ended {
-		m.typing = false
+		m.stopTyping()
 	}
 	at := m.termRect()
 	if m.term != nil && (s.Host != m.term.Name || at.w < 1 || at.h < 1) {
 		m.term.Close()
-		m.term, m.typing = nil, false
+		m.term = nil
+		m.stopTyping()
 	}
 	if s.Host == "" || at.w < 1 || at.h < 1 {
-		m.typing = false
+		m.stopTyping()
 		return nil
 	}
 	if m.term != nil {
@@ -70,7 +71,8 @@ func (m *model) showTerm() tea.Cmd {
 	}
 	m.term, m.termAt = term, at
 	if s.Host == m.wanted {
-		m.wanted, m.typing = "", !s.Ended
+		m.wanted = ""
+		m.typeHere()
 	}
 	return watch(term)
 }
@@ -90,7 +92,9 @@ func (m *model) termChanged(msg termMsg) tea.Cmd {
 	}
 	if !msg.open {
 		m.term.Close()
-		m.term, m.typing = nil, false
+		m.term = nil
+		m.stopTyping()
+		m.newest[0] = m.reads.Load() + 1 // what is being read now still has it
 		// The session ended. Do not attach to it again before the next refresh.
 		m.lists[0] = slices.DeleteFunc(slices.Clone(m.lists[0]), func(s session.Session) bool { return s.Host == msg.term.Name })
 		m.arrange()
@@ -151,8 +155,10 @@ func (m *model) started(msg startedMsg) tea.Cmd {
 	if msg.err != nil {
 		return note(session.Line(msg.err.Error()), true)
 	}
-	m.search.SetValue("")
-	m.wanted = msg.name
+	if !m.typing { // the user went on in another session meanwhile
+		m.search.SetValue("")
+		m.wanted = msg.name
+	}
 	return m.readNow()
 }
 
@@ -192,8 +198,8 @@ func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if m.term != nil && m.start == nil && m.termAt.holds(at.X, at.Y) {
-		if s, _ := m.current(); clicked && !s.Ended {
-			m.typing = true
+		if clicked {
+			m.typeHere()
 		}
 		in := uv.Mouse{X: at.X - m.termAt.x, Y: at.Y - m.termAt.y, Button: at.Button, Mod: at.Mod}
 		switch msg.(type) {

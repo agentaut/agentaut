@@ -50,6 +50,7 @@ type Server struct {
 
 	mu      sync.Mutex
 	touched map[string]time.Time // when Agentaut last made a session draw
+	seen    map[string]seen
 }
 
 func (s *Server) touch(name string) {
@@ -67,7 +68,7 @@ func New() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{touched: map[string]time.Time{}, socket: os.Getenv("AGENTAUT_TMUX"), conf: filepath.Join(cache, "agentaut", "tmux.conf")}
+	s := &Server{touched: map[string]time.Time{}, seen: map[string]seen{}, socket: os.Getenv("AGENTAUT_TMUX"), conf: filepath.Join(cache, "agentaut", "tmux.conf")}
 	if s.socket == "" {
 		s.socket = "agentaut"
 	}

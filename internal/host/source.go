@@ -12,11 +12,7 @@ import (
 )
 
 // Source lists the sessions that run here, with what can be seen from outside.
-// It is not safe for concurrent use.
-type Source struct {
-	*Server
-	seen map[string]seen
-}
+type Source struct{ *Server }
 
 // seen is the state a session was last listed with, and since when.
 type seen struct {
@@ -25,7 +21,7 @@ type seen struct {
 }
 
 // NewSource returns the sessions of a server.
-func NewSource(s *Server) Source { return Source{s, map[string]seen{}} }
+func NewSource(s *Server) Source { return Source{s} }
 
 // List implements ui.Source.
 func (s Source) List(ctx context.Context) ([]session.Session, error) {
@@ -41,17 +37,25 @@ func (s Source) List(ctx context.Context) ([]session.Session, error) {
 		}
 		now := time.Now()
 		sess := p.session(s.busy(p, now))
-		last, ok := s.seen[p.Name]
-		switch {
-		case !ok:
-			last = seen{sess.State, p.Changed}
-		case last.state != sess.State:
-			last = seen{sess.State, now}
-		}
-		s.seen[p.Name], sess.Since = last, last.since
+		sess.Since = s.since(p, sess.State, now)
 		list[i] = sess
 	}
 	return list, nil
+}
+
+// since returns when a session's state began.
+func (s Source) since(p Pane, state session.State, now time.Time) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, ok := s.seen[p.Name]
+	switch {
+	case !ok:
+		last = seen{state, p.Changed}
+	case last.state != state:
+		last = seen{state, now}
+	}
+	s.seen[p.Name] = last
+	return last.since
 }
 
 // busyFor is how long after its last output a program still counts as working,

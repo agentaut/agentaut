@@ -1,6 +1,7 @@
 package host
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func TestStateAndNameFromTheTitle(t *testing.T) {
 
 func TestOwnRedrawIsNotWork(t *testing.T) {
 	now := time.Now()
-	s := NewSource(&Server{touched: map[string]time.Time{"touched": now.Add(-time.Second), "earlier": now.Add(-time.Minute)}})
+	s := NewSource(&Server{seen: map[string]seen{}, touched: map[string]time.Time{"touched": now.Add(-time.Second), "earlier": now.Add(-time.Minute)}})
 	for name, want := range map[string]bool{"touched": false, "earlier": true, "never": true} {
 		if got := s.busy(Pane{Name: name, Changed: now}, now); got != want {
 			t.Errorf("%s: got %v", name, got)
@@ -46,4 +47,19 @@ func TestOwnRedrawIsNotWork(t *testing.T) {
 	if s.busy(Pane{Name: "never", Changed: now.Add(-time.Minute)}, now) {
 		t.Error("a quiet session counts as busy")
 	}
+}
+
+func TestReadsCanOverlap(t *testing.T) {
+	srv := server(t)
+	start(t, srv, "cat")
+	src := NewSource(srv)
+	var wait sync.WaitGroup
+	for range 8 {
+		wait.Go(func() {
+			if list, err := src.List(t.Context()); err != nil || len(list) != 1 {
+				t.Errorf("got %d sessions, %v", len(list), err)
+			}
+		})
+	}
+	wait.Wait()
 }

@@ -325,8 +325,8 @@ func (m *model) detail(w, h int) []string {
 	}
 	if ok && h > 4 {
 		lines[h-2], lines[h-1] = "", dim.Render("Open in another window")
-		if s.JobID != "" {
-			lines[h-1] = fg(t.pink).Render("Enter") + dim.Render(" continues it here")
+		if s.JobID != "" || s.Tool != session.Claude {
+			lines[h-1] = fg(t.pink).Render("Enter") + dim.Render(" opens it here")
 		} else if m.host != nil && s.State != session.Working && s.State != session.NeedsYou {
 			lines[h-1] += dim.Render(". ") + fg(t.pink).Render("Enter") + dim.Render(" moves it here")
 		}

@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -23,6 +24,7 @@ const (
 	frameEvery   = 100 * time.Millisecond
 	noteFor      = 6 * time.Second
 	listTimeout  = 10 * time.Second
+	typedOn      = time.Second // a pause this long ends the typing for a session
 )
 
 // Source is one place sessions come from.
@@ -54,7 +56,8 @@ type (
 		source int
 		list   []session.Session
 		err    error
-		extra  bool // read between two refreshes
+		extra  bool  // read between two refreshes
+		number int64 // reads that began later have a higher one
 	}
 	frameMsg struct{}
 	noteMsg  struct {
@@ -69,6 +72,8 @@ type model struct {
 	lists   [][]session.Session // last good answer of each source
 	errs    []error
 	loaded  []bool
+	reads   atomic.Int64
+	newest  []int64 // number of the read behind each list
 
 	all      []session.Session // every session, sorted
 	shown    []session.Session // the ones that match the search
@@ -88,7 +93,8 @@ type model struct {
 	start  *starter   // the box that starts a session, when open
 	term   *host.Term // the screen of the selected session, when it runs here
 	termAt rect
-	typing bool // keys go to the session
+	typing bool      // keys go to the session
+	lost   time.Time // when a session ended under the user's fingers
 	asking *question
 	wanted string // session that just started, to show as soon as it is listed
 
@@ -105,6 +111,7 @@ func newModel(sources []Source) *model {
 		lists:   make([][]session.Session, len(sources)),
 		errs:    make([]error, len(sources)),
 		loaded:  make([]bool, len(sources)),
+		newest:  make([]int64, len(sources)),
 		theme:   newTheme(true),
 		search:  in,
 		now:     time.Now,
@@ -127,8 +134,9 @@ func (m *model) read(i int) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 		defer cancel()
+		number := m.reads.Add(1)
 		list, err := src.List(ctx)
-		return listMsg{source: i, list: list, err: err}
+		return listMsg{source: i, list: list, err: err, number: number}
 	}
 }
 
@@ -149,11 +157,14 @@ func (m *model) update(msg tea.Msg) tea.Cmd {
 	case refreshMsg:
 		return m.read(int(msg))
 	case listMsg:
-		m.loaded[msg.source], m.errs[msg.source] = true, msg.err
-		if msg.err == nil {
-			m.lists[msg.source] = msg.list
+		if msg.number >= m.newest[msg.source] { // two reads can overlap
+			m.newest[msg.source] = msg.number
+			m.loaded[msg.source], m.errs[msg.source] = true, msg.err
+			if msg.err == nil {
+				m.lists[msg.source] = msg.list
+			}
+			m.arrange()
 		}
-		m.arrange()
 		if msg.extra {
 			return m.animate()
 		}
@@ -214,6 +225,10 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		m.term.Key(uv.Key(msg))
+		return nil
+	}
+	if now := m.now(); now.Sub(m.lost) < typedOn {
+		m.lost = now // still the text meant for the session, not commands
 		return nil
 	}
 	if k == "ctrl+c" {
@@ -355,19 +370,40 @@ func (m *model) open() tea.Cmd {
 	case m.host == nil:
 		return m.cannotRun()
 	case s.Host != "":
-		m.typing = m.term != nil && !s.Ended
+		m.typeHere()
 		return nil
 	case s.JobID != "":
 		return m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"claude", "attach", s.JobID}})
 	case s.Tool == session.Codex: // its windows share one service, so both show the same session
 		return m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"codex", "resume", s.ID}})
+	case s.Tool == session.OpenCode: // the same
+		return m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"opencode", "--session", s.ID}})
 	case s.LastPrompt == "":
 		return note("Nothing was said in that session yet. Press n to start one here.", true)
 	case s.State == session.Working || s.State == session.NeedsYou:
 		return note(claude.ErrBusy.Error(), true)
 	}
-	m.asking = &question{"Move it here? It closes in the other window, with any text not sent yet.", "move it", m.bring(s)}
+	m.asking = &question{"Move it here? It closes in the other window. Unsent text and commands still running there are lost.", "move it", m.bring(s)}
 	return nil
+}
+
+// typeHere gives the keyboard to the selected session. It also ends the search:
+// a session that no longer matches would leave the list, and the rest of the
+// text would be taken as commands.
+func (m *model) typeHere() {
+	if s, _ := m.current(); m.term == nil || s.Ended {
+		return
+	}
+	m.typing = true
+	m.search.SetValue("")
+	m.arrange()
+}
+
+// stopTyping takes the keyboard back when the user did not ask for it.
+func (m *model) stopTyping() {
+	if m.typing {
+		m.typing, m.lost = false, m.now()
+	}
 }
 
 // question is asked in the footer. Only "y" does it.

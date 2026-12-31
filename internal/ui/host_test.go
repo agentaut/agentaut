@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/agentaut/agentaut/internal/agent"
 	"github.com/agentaut/agentaut/internal/host"
+	"github.com/agentaut/agentaut/internal/session"
 )
 
 // drive runs the program as Bubble Tea would, without a terminal.
@@ -120,4 +122,61 @@ func TestStartTypeLeaveAndEnd(t *testing.T) {
 	d.until("enter to type")
 	d.keys('x', 'y')
 	d.until("Press n to start one")
+}
+
+func TestTypingStaysInTheSession(t *testing.T) {
+	d := newDrive(t)
+	d.until("Press n to start one")
+	d.keys('n')
+	d.keys(tea.KeyEnter)
+	d.keys([]rune(t.TempDir())...)
+	d.keys(tea.KeyEnter)
+	d.until("back to the list")
+	d.send(tea.KeyPressMsg{Code: ']', Mod: tea.ModCtrl})
+	mine := d.m.selected
+
+	// Another session, so that the selection has somewhere to go.
+	d.m.sources = append(d.m.sources, nil)
+	d.m.lists = append(d.m.lists, []session.Session{{ID: "other", Tool: session.Claude, Title: "Other", State: session.NeedsYou}})
+	d.m.newest = append(d.m.newest, 0)
+	d.m.arrange()
+	d.m.selected = mine
+	d.keys('/')
+	d.keys([]rune("ready")...)
+	d.keys(tea.KeyEnter, tea.KeyEnter)
+	d.until("back to the list")
+	d.m.lists[0] = slices.Clone(d.m.lists[0])
+	d.m.lists[0][0].State = session.NeedsYou // it no longer matches the search
+	d.m.arrange()
+	d.keys([]rune("xyq")...)
+	d.until("xyq")
+	if !d.m.typing || d.m.selected != mine {
+		t.Fatalf("typing %v, selected %s", d.m.typing, d.m.selected)
+	}
+
+	// The program ends in the middle of a word: the rest is not a command.
+	d.keys(tea.KeyEnter)
+	d.send(tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})
+	for start := time.Now(); d.m.typing && time.Since(start) < 5*time.Second; {
+		d.send(<-d.msgs)
+	}
+	d.keys('?', 'n')
+	if d.m.typing || d.m.help || d.m.start != nil {
+		t.Error("text was taken as commands")
+	}
+	d.m.lost = time.Time{}
+	d.keys('?')
+	if !d.m.help {
+		t.Error("keys do not work again")
+	}
+}
+
+func TestAnOlderReadIsDropped(t *testing.T) {
+	m := newModel([]Source{Demo{}})
+	now := []session.Session{{ID: "new"}}
+	m.update(listMsg{number: 2, list: now})
+	m.update(listMsg{number: 1, list: nil})
+	if len(m.all) != 1 {
+		t.Error("the older list won")
+	}
 }

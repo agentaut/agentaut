@@ -124,9 +124,9 @@ func same(s, h Session) bool {
 	if s.ID == h.ID || s.PID != 0 && s.PID == h.PID {
 		return true
 	}
-	// Codex does not say which process shows a session. Its window title does.
+	// These do not say which process shows a session. The window title does.
 	title := strings.TrimRight(h.Title, "….")
-	return s.Tool == Codex && s.PID == 0 && s.Dir == h.Dir && title != "" && strings.HasPrefix(s.Title, title)
+	return (s.Tool == Codex || s.Tool == OpenCode) && s.PID == 0 && s.Dir == h.Dir && title != "" && strings.HasPrefix(s.Title, title)
 }
 
 // Sort orders sessions by state, then most recent change first.

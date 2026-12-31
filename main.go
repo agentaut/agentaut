@@ -14,6 +14,7 @@ import (
 	"github.com/agentaut/agentaut/internal/claude"
 	"github.com/agentaut/agentaut/internal/codex"
 	"github.com/agentaut/agentaut/internal/host"
+	"github.com/agentaut/agentaut/internal/opencode"
 	"github.com/agentaut/agentaut/internal/session"
 	"github.com/agentaut/agentaut/internal/ui"
 )
@@ -35,7 +36,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	sources := []ui.Source{claude.New(), codex.New(version)}
+	sources := []ui.Source{claude.New(), codex.New(version), opencode.New()}
 	if *demo {
 		sources = []ui.Source{ui.Demo{}}
 	}
