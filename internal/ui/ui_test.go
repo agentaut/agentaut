@@ -122,6 +122,22 @@ func TestSearch(t *testing.T) {
 	}
 }
 
+func TestSearchSelectsTheFirstMatch(t *testing.T) {
+	list := []session.Session{
+		{ID: "1", Tool: session.Codex, Title: "create one", State: session.NeedsYou},
+		{ID: "2", Tool: session.Claude, Title: "create two", State: session.Finished},
+		{ID: "3", Tool: session.Codex, Title: "other", State: session.Finished},
+	}
+	m := screen(t, 120, 30, list)
+	press(m, char('G'), char('/'))
+	for _, r := range "create" {
+		press(m, char(r))
+	}
+	if s, _ := m.current(); s.ID != "1" {
+		t.Errorf("selected %q, want the first match", s.Title)
+	}
+}
+
 func TestClickSelectsTheSessionUnderTheMouse(t *testing.T) {
 	for _, h := range []int{14, 24, 40} { // 14 rows makes the list scroll
 		m := screen(t, 120, h, demo(t))

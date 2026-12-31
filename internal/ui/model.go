@@ -184,8 +184,12 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		case "up", "down":
 		default:
 			var cmd tea.Cmd
+			before := m.search.Value()
 			m.search, cmd = m.search.Update(msg)
 			m.arrange()
+			if m.search.Value() != before {
+				m.move(-len(m.shown)) // to the first match
+			}
 			return cmd
 		}
 	}
