@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/agentaut/agentaut/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/agentaut/agentaut/ci.yml?branch=main&style=flat-square&label=tests" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff4f9a?style=flat-square" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/status-early%20development-141414?style=flat-square" alt="Status: early development">
   <img src="https://img.shields.io/badge/platform-Linux%20first-141414?style=flat-square" alt="Platform: Linux first">
@@ -13,30 +14,61 @@
 
 Agentaut shows all your Claude Code and Codex sessions in one terminal screen and tells you which one needs you.
 
-[The problem](#the-problem) · [First version](#first-version) · [Roadmap](#roadmap) · [Principles](#principles)
+[Install](#install) · [Use](#use) · [How it works](#how-it-works) · [Roadmap](#roadmap)
 
-> **Status: early development.** There is nothing to install yet.
+![Agentaut showing six sessions grouped by needs you, working, finished and failed, with details of the selected one](docs/assets/screenshot.png)
 
-![Planned terminal screen with sessions grouped by needs you, working and finished](docs/assets/terminal-design.png)
+<sub>Real screen with example sessions. Run `agentaut --demo` to see it yourself.</sub>
 
-<sub>Planned design with example data, not a screenshot of a working app.</sub>
+When you run several coding agents, each one lives in its own terminal. One stops to ask a question, and you find out twenty minutes later. Claude Code and Codex can each list their own sessions, but neither shows the other's.
 
-## The problem
+- **One list** for Claude Code and Codex, updated every second
+- **The question itself**, with its options, or the exact command Claude wants to run
+- **One key to the right window** on Hyprland, also inside tmux
+- **No setup:** no hooks, no accounts, no changes to your Claude or Codex settings
 
-When you run several coding agents, each one lives in its own terminal. One stops to ask a question and waits, and you find out twenty minutes later. Claude Code and Codex can each list their own sessions, but neither shows the other's.
+## Install
 
-## First version
+You need Linux and [Go](https://go.dev/dl/) 1.27 or newer.
 
-- Finds the Claude Code and Codex sessions on your computer
-- Groups them by **needs you**, **working**, **finished** and **failed**
-- Shows what the selected session is asking or doing
-- Opens a session with one key
+```bash
+go install github.com/agentaut/agentaut@latest
+```
 
-It is done when two Claude Code sessions and two Codex sessions are open and all four show the right status.
+Go puts the program in `~/go/bin`. If your shell cannot find `agentaut`, add that folder to your `PATH`.
+
+## Use
+
+```bash
+agentaut
+```
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` | Move through the list |
+| `Enter` | Open the window of the selected session |
+| `Tab` | Go to the next session that needs you |
+| `/` | Search by name, folder, tool or state |
+| `?` | Show all keys |
+| `q` | Quit |
+
+The mouse works too: click to select, click again to open.
+
+`agentaut --json` prints the sessions once, for scripts and status bars. The output includes your prompts and the agents' messages, so treat it as private.
+
+## How it works
+
+Claude Code sessions come from `claude agents --json` and the session's own transcript. Codex sessions come from the background service that Codex windows share. Agentaut only reads: it never answers a prompt, starts a session or opens a login file. The [design note](docs/design/0001-terminal-screen.md) has the details.
+
+**Known limits**
+
+- Jumping to a window needs Hyprland for now. The list works in any terminal.
+- A Codex window started with `--no-daemon` is not listed.
+- For a Codex approval, open the window to read the exact command.
 
 ## Roadmap
 
-1. Terminal screen
+1. Terminal screen (ready)
 2. Waybar counter and desktop notifications
 3. Approve, answer, prompt, start and stop from the list
 4. Android phone
