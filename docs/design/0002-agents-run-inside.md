@@ -25,9 +25,15 @@ Everything happens in one terminal: start, prompt, answer and approve, without a
 
 ## One session, one writer
 
-Two programs that write to the same Claude Code session can lose messages. An idle session is therefore moved, never copied: ask the user, read the state again, end the other process, wait until it is gone, then resume. A busy session is left alone. Codex windows share one service, so a second view is safe.
+Two programs that write to the same Claude Code session can lose messages. An idle session is therefore moved, never copied: ask the user, read the state again, end the other process, wait until it is gone, then resume. A busy session is left alone. Codex and OpenCode windows each share one service, so a second view is safe.
+
+## OpenCode
+
+Its service lists every session it ever had, not which window shows which one. Agentaut takes the latest sessions of a folder, as many as it has windows, if they were used since a window opened there. OpenCode counts a session that waits for approval as busy, so Agentaut also asks for open permissions and questions. It does that through the `opencode api` command, because the service's own password is not for other programs to read.
 
 ## Ctrl+]
+
+What you type for an agent must never become a command for the list. Typing ends the search, so the session cannot leave the list. If the session itself ends, keys are ignored until you pause for a second.
 
 Every other key belongs to the agent. `Ctrl+]` is the one key kept, because terminal programs rarely use it.
 

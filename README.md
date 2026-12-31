@@ -22,7 +22,7 @@ When you run several coding agents, each one lives in its own terminal. One stop
 
 - **It finds your agents.** Claude Code, Codex, OpenCode, Antigravity and Gemini CLI are picked up if they are installed. A plain terminal works too.
 - **Nothing stops when you close it.** Your agents keep working and are there when you open Agentaut again.
-- **It brings in what is already open.** Claude Code and Codex sessions from other windows are in the list. Press `Enter` to continue one here.
+- **It brings in what is already open.** Claude Code, Codex and OpenCode sessions from other windows are in the list. Press `Enter` to continue one here.
 - **No setup.** No hooks, no accounts and no changes to your agents' settings.
 
 ## Install
@@ -64,19 +64,20 @@ While you type in a session, every key except `Ctrl+]` goes to the agent. The mo
 
 | Agent | What `Enter` does |
 |---|---|
-| Claude Code, idle | Asks you first, then closes it in the other window and continues it here |
+| Claude Code, idle | Asks you first, then closes it in the other window and continues it here. Unsent text and commands still running there are lost |
 | Claude Code, busy | Nothing. Let it finish, or type `/bg` in its window and then press `Enter` here |
 | Claude Code, in the background | Opens it here |
-| Codex | Opens the same live session here. Both windows show it |
-| OpenCode, Antigravity, Gemini CLI | Not listed. Close it there and use `r` here |
+| Codex, OpenCode | Opens the same live session here. Both windows show it |
+| Antigravity, Gemini CLI | Not listed. Close it there and use `r` here |
 
 ## How it works
 
-Sessions run in a private tmux server, separate from your own tmux and its settings. Agentaut draws the selected one inside its screen. The state of a session comes from `claude agents --json` and the transcript for Claude Code, from the local service that Codex windows share, and from the window title for the others. The [design notes](docs/design) have the details.
+Sessions run in a private tmux server, separate from your own tmux and its settings. Agentaut draws the selected one inside its screen. The state of a session comes from `claude agents --json` and the transcript for Claude Code, from the local services that Codex and OpenCode windows share, and from the window title for the others. The [design notes](docs/design) have the details.
 
 **Known limits**
 
-- For OpenCode and Antigravity, the list shows working or ready, but not yet that they need you.
+- For Antigravity, the list shows working or ready, but not yet that it needs you.
+- OpenCode needs version 2. Its state can be up to five seconds old.
 - A Codex window started with `--no-daemon` is not listed.
 - Google ended Gemini CLI for personal accounts in June 2026. It still works with a paid API key.
 

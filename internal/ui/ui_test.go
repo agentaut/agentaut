@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,21 +49,24 @@ func TestScreenAlwaysFillsTheWindowExactly(t *testing.T) {
 	}
 	for name, list := range map[string][]session.Session{"demo": demo(t), "long": wide, "empty": nil} {
 		for w := 1; w <= 210; w += 11 {
-			for h := 1; h <= 60; h += 6 {
-				m := screen(t, w, h, list)
-				for _, help := range []bool{false, true} {
-					m.help = help && w >= minWidth && h >= 16
-					lines := strings.Split(m.render(), "\n")
-					if len(lines) != h {
-						t.Fatalf("%s %dx%d: %d lines", name, w, h, len(lines))
-					}
-					for i, l := range lines {
-						if got := ansi.StringWidth(l); got != w {
-							t.Fatalf("%s %dx%d help=%v: line %d is %d wide: %q", name, w, h, m.help, i, got, ansi.Strip(l))
+			t.Run(fmt.Sprint(name, w), func(t *testing.T) {
+				t.Parallel()
+				for h := 1; h <= 60; h += 6 {
+					m := screen(t, w, h, slices.Clone(list))
+					for _, help := range []bool{false, true} {
+						m.help = help && w >= minWidth && h >= 16
+						lines := strings.Split(m.render(), "\n")
+						if len(lines) != h {
+							t.Fatalf("height %d: %d lines", h, len(lines))
+						}
+						for i, l := range lines {
+							if got := ansi.StringWidth(l); got != w {
+								t.Fatalf("height %d help=%v: line %d is %d wide: %q", h, m.help, i, got, ansi.Strip(l))
+							}
 						}
 					}
 				}
-			}
+			})
 		}
 	}
 }
