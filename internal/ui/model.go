@@ -13,6 +13,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/agentaut/agentaut/internal/agent"
+	"github.com/agentaut/agentaut/internal/claude"
 	"github.com/agentaut/agentaut/internal/host"
 	"github.com/agentaut/agentaut/internal/session"
 )
@@ -33,7 +34,7 @@ type Source interface {
 // nil when there is no way to run any.
 func Run(sources []Source, srv *host.Server, agents []agent.Agent) error {
 	if srv != nil {
-		sources = append([]Source{host.Source{Server: srv}}, sources...)
+		sources = append([]Source{host.NewSource(srv)}, sources...)
 	}
 	m := newModel(sources)
 	m.host = srv
@@ -87,8 +88,8 @@ type model struct {
 	start  *starter   // the box that starts a session, when open
 	term   *host.Term // the screen of the selected session, when it runs here
 	termAt rect
-	typing bool   // keys go to the session
-	ending string // session to stop once the user confirms
+	typing bool // keys go to the session
+	asking *question
 	wanted string // session that just started, to show as soon as it is listed
 
 	foreground, background color.Color // of the terminal Agentaut runs in
@@ -221,11 +222,10 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.start != nil {
 		return m.startKey(msg)
 	}
-	if m.ending != "" {
-		name := m.ending
-		m.ending = ""
-		if k == "y" || k == "enter" {
-			return m.stop(name)
+	if q := m.asking; q != nil {
+		m.asking = nil
+		if k == "y" {
+			return q.do
 		}
 		return nil
 	}
@@ -273,13 +273,17 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter", "right", leaveKey:
 		return m.open()
 	case "n":
-		return m.newSession()
+		return m.newSession(false)
+	case "r":
+		return m.newSession(true)
 	case "x":
 		s, _ := m.current()
 		if s.Ended {
 			return m.stop(s.Host)
 		}
-		m.ending = s.Host
+		if s.Host != "" {
+			m.asking = &question{"End this session and the program in it?", "end it", m.stop(s.Host)}
+		}
 	case "/":
 		return m.search.Focus()
 	case "esc":
@@ -348,11 +352,26 @@ func (m *model) open() tea.Cmd {
 	switch {
 	case !ok:
 		return nil
+	case m.host == nil:
+		return m.cannotRun()
 	case s.Host != "":
 		m.typing = m.term != nil && !s.Ended
 		return nil
 	case s.JobID != "":
 		return m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"claude", "attach", s.JobID}})
+	case s.Tool == session.Codex: // its windows share one service, so both show the same session
+		return m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"codex", "resume", s.ID}})
+	case s.LastPrompt == "":
+		return note("Nothing was said in that session yet. Press n to start one here.", true)
+	case s.State == session.Working || s.State == session.NeedsYou:
+		return note(claude.ErrBusy.Error(), true)
 	}
-	return note("This session is open in another window. Continue it there, or close it first.", true)
+	m.asking = &question{"Move it here? It closes in the other window, with any text not sent yet.", "move it", m.bring(s)}
+	return nil
+}
+
+// question is asked in the footer. Only "y" does it.
+type question struct {
+	text, yes string
+	do        tea.Cmd
 }

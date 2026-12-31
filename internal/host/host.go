@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -44,7 +45,18 @@ unbind -qn M-MouseDown3Pane
 var ErrNoTmux = errors.New("tmux is needed to run agents here, install it first")
 
 // Server is the private tmux server.
-type Server struct{ socket, conf string }
+type Server struct {
+	socket, conf string
+
+	mu      sync.Mutex
+	touched map[string]time.Time // when Agentaut last made a session draw
+}
+
+func (s *Server) touch(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.touched[name] = time.Now()
+}
 
 // New prepares the server. It starts by itself with the first session.
 func New() (*Server, error) {
@@ -55,7 +67,7 @@ func New() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{socket: os.Getenv("AGENTAUT_TMUX"), conf: filepath.Join(cache, "agentaut", "tmux.conf")}
+	s := &Server{touched: map[string]time.Time{}, socket: os.Getenv("AGENTAUT_TMUX"), conf: filepath.Join(cache, "agentaut", "tmux.conf")}
 	if s.socket == "" {
 		s.socket = "agentaut"
 	}
@@ -110,6 +122,9 @@ func (s *Server) Start(ctx context.Context, spec Spec, w, h int) (string, error)
 	name := spec.Tool + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	args := []string{"new-session", "-d", "-s", name, "-x", strconv.Itoa(max(w, 20)), "-y", strconv.Itoa(max(h, 5)),
 		"-c", word(spec.Dir), "-e", word("PATH=" + os.Getenv("PATH")), "-e", "COLORTERM=truecolor", "--"}
+	if len(spec.Args) == 1 {
+		args = append(args, "env") // tmux gives a single word to a shell
+	}
 	for _, a := range spec.Args {
 		args = append(args, word(a))
 	}

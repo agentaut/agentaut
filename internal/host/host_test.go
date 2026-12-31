@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -89,6 +90,15 @@ func TestArgumentsAreNotReadByAShell(t *testing.T) {
 	s := server(t)
 	term := attach(t, s, start(t, s, "sh", "-c", `printf '[%s]' "$@"; exec cat`, "sh", "a $HOME `x`", "two;", ";"))
 	waitFor(t, term, "[a $HOME `x`][two;][;]")
+}
+
+func TestOneWordIsNotReadByAShell(t *testing.T) {
+	s := server(t)
+	program := filepath.Join(t.TempDir(), "my $HOME program")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho it runs; exec cat\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, attach(t, s, start(t, s, program)), "it runs")
 }
 
 func TestAFailedStartStaysReadable(t *testing.T) {

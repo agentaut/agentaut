@@ -1,6 +1,6 @@
 # 1. Terminal screen
 
-Status: accepted, 31 December 2026
+Status: accepted, 31 December 2026. "Opening a session" is replaced by [2. Agents run inside](0002-agents-run-inside.md)
 
 ## Goal
 

@@ -12,7 +12,20 @@ import (
 )
 
 // Source lists the sessions that run here, with what can be seen from outside.
-type Source struct{ *Server }
+// It is not safe for concurrent use.
+type Source struct {
+	*Server
+	seen map[string]seen
+}
+
+// seen is the state a session was last listed with, and since when.
+type seen struct {
+	state session.State
+	since time.Time
+}
+
+// NewSource returns the sessions of a server.
+func NewSource(s *Server) Source { return Source{s, map[string]seen{}} }
 
 // List implements ui.Source.
 func (s Source) List(ctx context.Context) ([]session.Session, error) {
@@ -26,7 +39,17 @@ func (s Source) List(ctx context.Context) ([]session.Session, error) {
 		if p.Title == hostname { // what tmux uses until the program sets a title
 			p.Title = ""
 		}
-		list[i] = p.session(time.Now())
+		now := time.Now()
+		sess := p.session(s.busy(p, now))
+		last, ok := s.seen[p.Name]
+		switch {
+		case !ok:
+			last = seen{sess.State, p.Changed}
+		case last.state != sess.State:
+			last = seen{sess.State, now}
+		}
+		s.seen[p.Name], sess.Since = last, last.since
+		list[i] = sess
 	}
 	return list, nil
 }
@@ -35,8 +58,18 @@ func (s Source) List(ctx context.Context) ([]session.Session, error) {
 // for tools that do not show their state in the title.
 const busyFor = 3 * time.Second
 
-func (p Pane) session(now time.Time) session.Session {
-	s := session.Session{ID: p.ID, Tool: session.Tool(p.Tool), Dir: p.Dir, PID: p.PID, Host: p.Name, Ended: p.Dead, Started: p.Started, Since: p.Changed}
+// redraw is how long a program may take to draw after Agentaut touched it.
+// tmux tells the time of the last output in whole seconds.
+const redraw = 2 * time.Second
+
+func (s Source) busy(p Pane, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return now.Sub(p.Changed) < busyFor && p.Changed.Sub(s.touched[p.Name]) > redraw
+}
+
+func (p Pane) session(busy bool) session.Session {
+	s := session.Session{ID: p.ID, Tool: session.Tool(p.Tool), Dir: p.Dir, PID: p.PID, Host: p.Name, Ended: p.Dead, Started: p.Started}
 	if s.ID == "" {
 		s.ID = p.Name
 	}
@@ -52,8 +85,10 @@ func (p Pane) session(now time.Time) session.Session {
 		s.State, s.Activity = session.Working, "Working"
 	case s.Tool == session.Codex && strings.Contains(title, " | "):
 		s.State = session.Finished
-	case s.Tool != session.Shell && s.Tool != session.Codex && s.Tool != session.Gemini && now.Sub(p.Changed) < busyFor:
+	case s.Tool != session.Shell && s.Tool != session.Codex && s.Tool != session.Gemini && busy:
 		s.State, s.Activity = session.Working, "Working"
+	case strings.HasPrefix(title, "OC | "): // OpenCode names a session after the first prompt
+		s.State = session.Finished
 	default:
 		s.State = session.Ready
 	}

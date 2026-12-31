@@ -147,10 +147,16 @@ func (m *model) render() string {
 		box = m.startBox()
 	}
 	if box != "" {
+		box = lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(box)
 		screen = lipgloss.NewCompositor(
 			lipgloss.NewLayer(screen),
 			lipgloss.NewLayer(box).X((m.width-lipgloss.Width(box))/2).Y(max(0, (m.height-lipgloss.Height(box))/2)).Z(1),
 		).Render()
+		lines := strings.Split(screen, "\n") // spaces at the end were dropped
+		for i, l := range lines {
+			lines[i] = fit(l, m.width)
+		}
+		screen = strings.Join(lines, "\n")
 	}
 	return screen
 }
@@ -320,7 +326,9 @@ func (m *model) detail(w, h int) []string {
 	if ok && h > 4 {
 		lines[h-2], lines[h-1] = "", dim.Render("Open in another window")
 		if s.JobID != "" {
-			lines[h-1] = fg(t.pink).Render("Enter") + " " + dim.Render("continues it here")
+			lines[h-1] = fg(t.pink).Render("Enter") + dim.Render(" continues it here")
+		} else if m.host != nil && s.State != session.Working && s.State != session.NeedsYou {
+			lines[h-1] += dim.Render(". ") + fg(t.pink).Render("Enter") + dim.Render(" moves it here")
 		}
 	}
 	for i := range lines {
@@ -372,8 +380,8 @@ func (m *model) footer(w int) string {
 	if m.search.Focused() {
 		return "  " + m.search.View()
 	}
-	if m.ending != "" {
-		return "  " + fg(t.amber).Render("End this session and the program in it?") + "  " + keys(t, [][2]string{{"y", "end it"}, {"esc", "keep it"}})
+	if q := m.asking; q != nil {
+		return "  " + fg(t.amber).Render(q.text) + "  " + keys(t, [][2]string{{"y", q.yes}, {"esc", "no"}})
 	}
 	if m.note.text != "" {
 		c := t.green
@@ -387,12 +395,12 @@ func (m *model) footer(w int) string {
 			return "  " + fg(t.red).Render(session.Line(err.Error()))
 		}
 	}
-	pairs := [][2]string{{"n", "new session"}, {"↑↓", "move"}, {"enter", "type here"}, {"tab", "next that needs you"}, {"x", "end"}, {"/", "search"}, {"?", "help"}, {"q", "close"}}
+	pairs := [][2]string{{"n", "new session"}, {"r", "earlier ones"}, {"↑↓", "move"}, {"enter", "type here"}, {"tab", "next that needs you"}, {"x", "end"}, {"/", "search"}, {"?", "help"}, {"q", "close"}}
 	switch {
 	case m.typing:
 		pairs = [][2]string{{leaveKey, "back to the list"}}
 	case len(m.shown) == 0 && m.search.Value() == "":
-		pairs = [][2]string{{"n", "new session"}, {"?", "help"}, {"q", "close"}}
+		pairs = [][2]string{{"n", "new session"}, {"r", "earlier ones"}, {"?", "help"}, {"q", "close"}}
 	case m.search.Value() != "":
 		pairs = [][2]string{{"esc", "clear search: " + m.search.Value()}, {"↑↓", "move"}, {"enter", "type here"}}
 	}
@@ -441,8 +449,9 @@ func (m *model) helpBox() string {
 	b.WriteString(lipgloss.NewStyle().Bold(true).Render("Keys") + "\n\n")
 	for _, k := range [][2]string{
 		{"n", "start a session"},
+		{"r", "continue an earlier one"},
 		{"↑ ↓", "move through the list"},
-		{"enter", "type in the selected session"},
+		{"enter", "type in the session, or bring it here"},
 		{leaveKey, "come back to the list"},
 		{"tab", "next session that needs you"},
 		{"x", "end the selected session"},

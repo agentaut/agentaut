@@ -89,3 +89,25 @@ func TestLongTranscriptReadsTheEnd(t *testing.T) {
 		t.Error("read the whole file instead of the end")
 	}
 }
+
+func TestOnlyAnIdleSessionIsReleased(t *testing.T) {
+	s := session.Session{ID: "a", PID: 42}
+	for _, c := range []struct {
+		a    agent
+		want bool
+	}{
+		{agent{SessionID: "a", PID: 42, Kind: "interactive", Status: "idle"}, true},
+		{agent{SessionID: "a", PID: 42, Kind: "interactive", Status: "busy"}, false},
+		{agent{SessionID: "a", PID: 42, Kind: "interactive", Status: "waiting"}, false},
+		{agent{SessionID: "a", PID: 43, Kind: "interactive", Status: "idle"}, false}, // another process now
+		{agent{SessionID: "b", PID: 42, Kind: "interactive", Status: "idle"}, false}, // another session now
+		{agent{SessionID: "a", PID: 42, Kind: "background", Status: "idle"}, false},
+	} {
+		if got := releasable([]agent{c.a}, s); got != c.want {
+			t.Errorf("%+v: got %v", c.a, got)
+		}
+	}
+	if releasable(nil, session.Session{}) {
+		t.Error("a session without a process was released")
+	}
+}

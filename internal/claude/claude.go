@@ -81,6 +81,15 @@ func (s *Source) running(ctx context.Context) ([]agent, error) {
 	if print == s.print && time.Since(s.listed) < listEvery {
 		return s.agents, nil
 	}
+	agents, err := ask(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.agents, s.listed, s.print = agents, time.Now(), print
+	return agents, nil
+}
+
+func ask(ctx context.Context) ([]agent, error) {
 	out, err := exec.CommandContext(ctx, "claude", "agents", "--json", "--all").Output()
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, nil
@@ -92,7 +101,6 @@ func (s *Source) running(ctx context.Context) ([]agent, error) {
 	if err := json.Unmarshal(out, &agents); err != nil {
 		return nil, fmt.Errorf("claude agents gave unexpected output: %w", err)
 	}
-	s.agents, s.listed, s.print = agents, time.Now(), print
 	return agents, nil
 }
 

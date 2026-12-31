@@ -10,11 +10,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
+	"github.com/agentaut/agentaut/internal/claude"
 	"github.com/agentaut/agentaut/internal/host"
 	"github.com/agentaut/agentaut/internal/session"
 )
 
-// leaveKey takes the keyboard back from a session. No agent uses it.
+// leaveKey takes the keyboard back from a session. Programs rarely use it.
 const leaveKey = "ctrl+]"
 
 // frameGap limits how often a busy session is drawn again.
@@ -133,6 +134,19 @@ func (m *model) run(spec host.Spec) tea.Cmd {
 	}
 }
 
+// bring continues a Claude session from another window here.
+func (m *model) bring(s session.Session) tea.Cmd {
+	start := m.run(host.Spec{Tool: string(s.Tool), ID: s.ID, Dir: s.Dir, Args: []string{"claude", "--resume", s.ID}})
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+		defer cancel()
+		if err := claude.Release(ctx, s); err != nil {
+			return noteMsg{session.Line(err.Error()), true}
+		}
+		return start()
+	}
+}
+
 func (m *model) started(msg startedMsg) tea.Cmd {
 	if msg.err != nil {
 		return note(session.Line(msg.err.Error()), true)
@@ -173,8 +187,8 @@ func (m *model) paste(msg tea.PasteMsg) tea.Cmd {
 func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
 	at := msg.Mouse()
 	click, clicked := msg.(tea.MouseClickMsg)
-	if clicked && (m.help || m.start != nil || m.ending != "") {
-		m.help, m.start, m.ending = false, nil, ""
+	if clicked && (m.help || m.start != nil || m.asking != nil) {
+		m.help, m.start, m.asking = false, nil, nil
 		return nil
 	}
 	if m.term != nil && m.start == nil && m.termAt.holds(at.X, at.Y) {

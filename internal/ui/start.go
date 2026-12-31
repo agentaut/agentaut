@@ -36,6 +36,7 @@ func (m *model) check(i int) tea.Cmd {
 
 // starter is the box that starts a session: first the agent, then the folder.
 type starter struct {
+	earlier bool // continue an earlier session instead of a new one
 	agent   int
 	folder  bool // choosing the folder
 	dir     textinput.Model
@@ -46,13 +47,13 @@ type starter struct {
 
 const recentShown = 6
 
-func (m *model) newSession() tea.Cmd {
+func (m *model) newSession(earlier bool) tea.Cmd {
 	if m.host == nil {
-		return note(host.ErrNoTmux.Error(), true)
+		return m.cannotRun()
 	}
 	in := textinput.New()
 	in.Prompt = ""
-	st := &starter{dir: in, picked: -1}
+	st := &starter{earlier: earlier, dir: in, picked: -1}
 	if s, ok := m.current(); ok {
 		st.recent = append(st.recent, s.Dir)
 	}
@@ -70,6 +71,13 @@ func (m *model) newSession() tea.Cmd {
 	})
 	m.start = st
 	return nil
+}
+
+func (m *model) cannotRun() tea.Cmd {
+	if len(m.agents) == 0 {
+		return note("These are examples. Start agentaut without --demo to run agents.", true)
+	}
+	return note(host.ErrNoTmux.Error(), true)
 }
 
 // matches returns the recent folders that contain what was typed.
@@ -126,8 +134,11 @@ func (m *model) startKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		a := m.agents[st.agent]
+		id, args := "", a.Earlier()
+		if !st.earlier || args == nil {
+			id, args = a.New()
+		}
 		m.start = nil
-		id, args := a.New()
 		return m.run(host.Spec{Tool: string(a.Tool), ID: id, Dir: dir, Args: args})
 	default:
 		var cmd tea.Cmd
@@ -164,7 +175,11 @@ func (m *model) startBox() string {
 	dim, bold := fg(t.dim), lipgloss.NewStyle().Bold(true)
 	var lines []string
 	if !st.folder {
-		lines = append(lines, bold.Render("New session"), "")
+		title := "New session"
+		if st.earlier {
+			title = "Continue an earlier session"
+		}
+		lines = append(lines, bold.Render(title), "")
 		lines = append(lines, m.agentRows(w, st.agent)...)
 		lines = append(lines, "", keys(t, [][2]string{{"↑↓", "choose"}, {"enter", "next"}, {"esc", "close"}}))
 	} else {

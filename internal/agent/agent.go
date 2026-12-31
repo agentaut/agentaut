@@ -30,15 +30,16 @@ type Agent struct {
 	command string
 	args    func(id string) []string // for tools that accept a session id
 	check   []string                 // exits with 0 when signed in, 1 when not
+	earlier []string                 // continues an earlier session, or asks which one
 }
 
 var known = []Agent{
-	{Tool: session.Claude, Name: "Claude Code", command: "claude", check: []string{"auth", "status"},
+	{Tool: session.Claude, Name: "Claude Code", command: "claude", check: []string{"auth", "status"}, earlier: []string{"--resume"},
 		args: func(id string) []string { return []string{"--session-id", id} }},
-	{Tool: session.Codex, Name: "Codex", command: "codex", check: []string{"login", "status"}},
-	{Tool: session.OpenCode, Name: "OpenCode", command: "opencode"},
-	{Tool: session.Antigravity, Name: "Antigravity", command: "agy", check: []string{"models"}},
-	{Tool: session.Gemini, Name: "Gemini CLI", command: "gemini", Note: "personal accounts moved to Antigravity"},
+	{Tool: session.Codex, Name: "Codex", command: "codex", check: []string{"login", "status"}, earlier: []string{"resume"}},
+	{Tool: session.OpenCode, Name: "OpenCode", command: "opencode", earlier: []string{"--continue"}},
+	{Tool: session.Antigravity, Name: "Antigravity", command: "agy", check: []string{"models"}, earlier: []string{"--continue"}},
+	{Tool: session.Gemini, Name: "Gemini CLI", command: "gemini", earlier: []string{"--resume"}, Note: "personal accounts moved to Antigravity"},
 }
 
 // Installed returns the agents found on this computer, and a plain shell.
@@ -86,4 +87,13 @@ func (a Agent) New() (id string, command []string) {
 	}
 	id = uuid.New().String()
 	return id, append([]string{a.command}, a.args(id)...)
+}
+
+// Earlier returns the command that continues an earlier session in a folder.
+// It is nil for programs without sessions.
+func (a Agent) Earlier() []string {
+	if a.earlier == nil {
+		return nil
+	}
+	return append([]string{a.command}, a.earlier...)
 }

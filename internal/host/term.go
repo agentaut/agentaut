@@ -31,6 +31,7 @@ type Term struct {
 
 // Attach opens a view of a session. Closing the view leaves the session running.
 func (s *Server) Attach(name string, w, h int, foreground, background color.Color) (*Term, error) {
+	s.touch(name)
 	cmd := s.command(context.Background(), "attach-session", "-t", "="+name)
 	cmd.Env = append(cmd.Env, "TERM=xterm-256color", "COLORTERM=truecolor")
 	f, err := pty.StartWithSize(cmd, size(w, h))
@@ -114,6 +115,7 @@ func (t *Term) Paste(text string) {
 
 // Mouse sends a mouse event with a position inside the screen.
 func (t *Term) Mouse(m uv.MouseEvent) {
+	t.server.touch(t.Name)
 	if _, ok := m.(uv.MouseWheelEvent); ok {
 		t.scrolled = true
 	}
@@ -122,6 +124,7 @@ func (t *Term) Mouse(m uv.MouseEvent) {
 
 // live makes sure typing reaches the program, not the scrolled-back history.
 func (t *Term) live() {
+	t.server.touch(t.Name)
 	if t.scrolled {
 		t.scrolled = false
 		t.server.leaveScroll(t.Name)
@@ -130,6 +133,7 @@ func (t *Term) live() {
 
 // Resize changes the size of the screen and of the program.
 func (t *Term) Resize(w, h int) {
+	t.server.touch(t.Name)
 	t.screen.Resize(w, h)
 	_ = pty.Setsize(t.pty, size(w, h))
 }
