@@ -14,7 +14,7 @@ import (
 type theme struct {
 	pink, amber, green, red   color.Color
 	dim, line, selected, card color.Color
-	claude, codex             color.Color
+	tools                     map[session.Tool]color.Color
 	logo                      []color.Color
 }
 
@@ -30,9 +30,14 @@ func newTheme(dark bool) theme {
 		line:     c("#CFCFCF", "#3D3D3D"),
 		selected: c("#FFE1EC", "#2E1822"),
 		card:     c("#F3F3F3", "#1F1F1F"),
-		claude:   c("#A6492B", "#E8956F"),
-		codex:    c("#17705F", "#8ED6C6"),
-		logo:     lipgloss.Blend1D(11, c("#C81E63", "#FF4F9A"), c("#C2410C", "#FFA06B")),
+		tools: map[session.Tool]color.Color{
+			session.Claude:      c("#A6492B", "#E8956F"),
+			session.Codex:       c("#17705F", "#8ED6C6"),
+			session.OpenCode:    c("#6B5A00", "#E6D27A"),
+			session.Antigravity: c("#1F5FAF", "#8FBDF0"),
+			session.Gemini:      c("#7A4A9E", "#CDA8E8"),
+		},
+		logo: lipgloss.Blend1D(11, c("#C81E63", "#FF4F9A"), c("#C2410C", "#FFA06B")),
 	}
 }
 
@@ -53,10 +58,10 @@ func (t theme) state(s session.State) color.Color {
 }
 
 func (t theme) tool(tool session.Tool) color.Color {
-	if tool == session.Claude {
-		return t.claude
+	if c, ok := t.tools[tool]; ok {
+		return c
 	}
-	return t.codex
+	return t.dim
 }
 
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}

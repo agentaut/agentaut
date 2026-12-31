@@ -40,8 +40,12 @@ func (s State) MarshalJSON() ([]byte, error) {
 type Tool string
 
 const (
-	Claude Tool = "claude"
-	Codex  Tool = "codex"
+	Claude      Tool = "claude"
+	Codex       Tool = "codex"
+	OpenCode    Tool = "opencode"
+	Antigravity Tool = "agy"
+	Gemini      Tool = "gemini"
+	Shell       Tool = "shell"
 )
 
 // Ask is what a session is waiting for.
@@ -66,10 +70,64 @@ type Session struct {
 
 	PID   int    `json:"pid,omitempty"`
 	JobID string `json:"job_id,omitempty"` // set for Claude Code background sessions
+	Host  string `json:"host,omitempty"`   // set for sessions that run inside Agentaut
+	Ended bool   `json:"ended,omitempty"`  // hosted, and only the last screen is left
 }
 
-// Key identifies a session across tools.
-func (s Session) Key() string { return string(s.Tool) + ":" + s.ID }
+// Key identifies a session across tools. A session that runs here keeps its
+// key even when the tool in it moves on to another conversation.
+func (s Session) Key() string {
+	if s.Host != "" {
+		return "host:" + s.Host
+	}
+	return string(s.Tool) + ":" + s.ID
+}
+
+// Merge joins what is known about the same session: that it runs here, and what
+// its tool says about it.
+func Merge(list []Session) []Session {
+	var hosted, out []Session
+	for _, s := range list {
+		if s.Host != "" {
+			hosted = append(hosted, s)
+		}
+	}
+	used := map[string]bool{}
+	for _, s := range list {
+		if s.Host != "" {
+			continue
+		}
+		for _, h := range hosted {
+			if !used[h.Host] && same(s, h) {
+				used[h.Host] = true
+				s.Host, s.PID = h.Host, h.PID
+				if h.Ended {
+					s.Ended, s.State, s.Activity = true, h.State, h.Activity
+				}
+				break
+			}
+		}
+		out = append(out, s)
+	}
+	for _, h := range hosted {
+		if !used[h.Host] {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func same(s, h Session) bool {
+	if s.Tool != h.Tool {
+		return false
+	}
+	if s.ID == h.ID || s.PID != 0 && s.PID == h.PID {
+		return true
+	}
+	// Codex does not say which process shows a session. Its window title does.
+	title := strings.TrimRight(h.Title, "….")
+	return s.Tool == Codex && s.PID == 0 && s.Dir == h.Dir && title != "" && strings.HasPrefix(s.Title, title)
+}
 
 // Sort orders sessions by state, then most recent change first.
 func Sort(list []Session) {
