@@ -26,3 +26,19 @@ func TestKeysReachTheProgram(t *testing.T) {
 		waitFor(t, term, k.want)
 	}
 }
+
+func TestKeysRightAfterAttaching(t *testing.T) {
+	s := server(t)
+	name := start(t, s, "sh", "-c", "stty raw -echo; echo up; exec cat -v")
+	waitFor(t, attach(t, s, name), "up")
+	for range 5 {
+		term := attach(t, s, name)
+		for _, r := range "dc" {
+			term.Key(uv.Key{Code: r, Mod: uv.ModCtrl})
+		}
+		term.Key(uv.Key{Code: 'z', Text: "z"})
+		waitFor(t, term, "^D^Cz")
+		term.Key(uv.Key{Code: '\\', Text: "\\"})
+		term.Close()
+	}
+}

@@ -162,7 +162,7 @@ func TestTypingStaysInTheSession(t *testing.T) {
 	}
 	d.keys('?', 'n')
 	if d.m.typing || d.m.help || d.m.start != nil {
-		t.Error("text was taken as commands")
+		t.Errorf("text was taken as commands: typing %v, help %v, start %v\n%s", d.m.typing, d.m.help, d.m.start != nil, ansi.Strip(d.m.render()))
 	}
 	d.m.lost = time.Time{}
 	d.keys('?')

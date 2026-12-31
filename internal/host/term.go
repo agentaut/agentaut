@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"image/color"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"charm.land/cvt"
 	"github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 )
 
@@ -36,6 +38,12 @@ func (s *Server) Attach(name string, w, h int, foreground, background color.Colo
 	cmd.Env = append(cmd.Env, "TERM=xterm-256color", "COLORTERM=truecolor")
 	f, err := pty.StartWithSize(cmd, size(w, h))
 	if err != nil {
+		return nil, err
+	}
+	// tmux does this too, but a key can come first. It would be changed or, for
+	// Ctrl+C, end the client.
+	if err := makeRaw(f); err != nil {
+		_ = f.Close()
 		return nil, err
 	}
 	t := &Term{Name: name, server: s, screen: cvt.NewSafeEmulator(w, h), pty: f, cmd: cmd,
@@ -149,3 +157,14 @@ func (t *Term) Close() {
 }
 
 func size(w, h int) *pty.Winsize { return &pty.Winsize{Cols: uint16(w), Rows: uint16(h)} }
+
+// makeRaw does not use f.Fd, which would make reads block a later Close.
+func makeRaw(f *os.File) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var raw error
+	err = conn.Control(func(fd uintptr) { _, raw = term.MakeRaw(fd) })
+	return errors.Join(err, raw)
+}
